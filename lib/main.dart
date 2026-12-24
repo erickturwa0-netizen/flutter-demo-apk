@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'protocol_registry.dart';
 
 void main() => runApp(const EtuzaScannerApp());
 
@@ -39,9 +40,9 @@ class _ScannerHomeState extends State<ScannerHome> {
   double progress = 0;
   String status = 'Tayari kuanza ukaguzi';
   final List<PortResult> results = [];
-  final families = const ['DNSTT + SSH','Slipstream + SSH','DNS Tunnel','SSH','HTTP CONNECT','HTTPS CONNECT','SOCKS5','TLS Tunnel','WebSocket','QUIC','V2Ray','Xray','WireGuard','OpenVPN','SSH over TLS','DNS over HTTPS','DNS over QUIC','HTTP/2 Tunnel','HTTP/3 Tunnel','Custom TCP'];
   int catalogPage = 0;
-  static const catalogCount = 1000000;
+  static const catalogPageSize = 20;
+  int get catalogCount => protocolRegistry.length;
 
   @override
   void dispose() { host.dispose(); firstPort.dispose(); lastPort.dispose(); search.dispose(); super.dispose(); }
@@ -120,18 +121,22 @@ class _ScannerHomeState extends State<ScannerHome> {
   ) ?? false;
 
   void notify(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-  List<Map<String, String>> profiles() {
+  List<ProtocolInfo> profiles() {
     final q = search.text.toLowerCase();
-    final list = <Map<String, String>>[];
-    final start = catalogPage * 50;
-    for (var i = start; i < start + 50 && i < catalogCount; i++) {
-      final family = families[i % families.length];
-      final proto = (i ~/ families.length) % 2 == 0 ? 'TCP' : 'UDP';
-      final port = 1 + ((i * 7919) % 65535);
-      final row = {'id': 'ETZ-' + (i + 1).toString().padLeft(7, '0'), 'name': family, 'transport': proto, 'port': port.toString()};
-      if (q.isEmpty || row.values.any((v) => v.toLowerCase().contains(q))) list.add(row);
-    }
-    return list;
+    final filtered = protocolRegistry.where((p) =>
+      q.isEmpty || p.name.toLowerCase().contains(q) ||
+      p.family.toLowerCase().contains(q) || p.transport.toLowerCase().contains(q) ||
+      p.requirement.toLowerCase().contains(q)).toList();
+    final start = catalogPage * catalogPageSize;
+    return filtered.skip(start).take(catalogPageSize).toList();
+  }
+
+  int get filteredCatalogCount {
+    final q = search.text.toLowerCase();
+    return protocolRegistry.where((p) =>
+      q.isEmpty || p.name.toLowerCase().contains(q) ||
+      p.family.toLowerCase().contains(q) || p.transport.toLowerCase().contains(q) ||
+      p.requirement.toLowerCase().contains(q)).length;
   }
 
   @override
@@ -187,16 +192,23 @@ class _ScannerHomeState extends State<ScannerHome> {
     Padding(padding: const EdgeInsets.all(16), child: Column(children: [
       const Text('PROTOCOL & TUNNEL CATALOG', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
       const SizedBox(height: 6),
-      const Text('Hadi 1,000,000 generated profile variants · ukurasa kwa ukurasa', style: TextStyle(color: Colors.white60)),
+      Text('${protocolRegistry.length} protocol/tunnel entries · catalogue ya standards na implementations', style: const TextStyle(color: Colors.white60)),
       const SizedBox(height: 12),
       TextField(controller: search, onChanged: (_) => setState(() => catalogPage = 0), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Tafuta DNSTT, SSH, UDP, port...')),
     ])),
-    Expanded(child: ListView(children: profiles().map((p) => Card(child: ListTile(leading: const Icon(Icons.hub_outlined, color: Color(0xFF00D6A3)), title: Text(p['name']!), subtitle: Text(p['id']! + ' · ' + p['transport']! + ':' + p['port']! + '\nTemplate · inahitaji endpoint halisi'), isThreeLine: true))).toList())),
+    Expanded(child: ListView(children: profiles().map((p) => Card(child: ListTile(
+      leading: const Icon(Icons.hub_outlined, color: Color(0xFF00D6A3)),
+      title: Text(p.name),
+      subtitle: Text('${p.family} · ${p.transport}\\nInahitaji: ${p.requirement}\\nHaijathibitishwa kwenye network hii'),
+      isThreeLine: true,
+      trailing: const Chip(label: Text('UNVERIFIED')),
+    ))).toList())),
+    Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('Katalogi si uthibitisho wa engine iliyojengwa ndani. WORKING itaonyeshwa tu baada ya protocol handshake na majaribio ya data.', style: TextStyle(color: Colors.orangeAccent, fontSize: 12))),
     Padding(padding: const EdgeInsets.all(12), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-      Text('Ukurasa ' + (catalogPage + 1).toString() + ' / 20,000'),
+      Text('Ukurasa ' + (catalogPage + 1).toString() + ' / ' + ((filteredCatalogCount / catalogPageSize).ceil()).toString()),
       Row(children: [
         IconButton(onPressed: catalogPage > 0 ? () => setState(() => catalogPage--) : null, icon: const Icon(Icons.chevron_left)),
-        IconButton(onPressed: (catalogPage + 1) * 50 < catalogCount ? () => setState(() => catalogPage++) : null, icon: const Icon(Icons.chevron_right)),
+        IconButton(onPressed: (catalogPage + 1) * catalogPageSize < filteredCatalogCount ? () => setState(() => catalogPage++) : null, icon: const Icon(Icons.chevron_right)),
       ]),
     ])),
   ]);
