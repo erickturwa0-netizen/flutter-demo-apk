@@ -49,7 +49,7 @@ const protocolRegistry = <ProtocolInfo>[
   ProtocolInfo('TUIC', 'Proxy/VPN', 'QUIC/UDP', 'TUIC server and UUID/password'),
   ProtocolInfo('NaiveProxy', 'Proxy', 'HTTPS', 'NaiveProxy server and credentials'),
   ProtocolInfo('Brook', 'Proxy', 'TCP/UDP', 'Brook server and password'),
-  ProtocolInfo(' juicity', 'Proxy/VPN', 'QUIC/UDP', 'Juicity server and credentials'),
+  ProtocolInfo('Juicity', 'Proxy/VPN', 'QUIC/UDP', 'Juicity server and credentials'),
   ProtocolInfo('Reality (Xray)', 'Transport security', 'TLS/TCP', 'Xray server and Reality parameters'),
   ProtocolInfo('WebSocket', 'Transport', 'TCP/HTTP', 'WebSocket endpoint; not a tunnel by itself'),
   ProtocolInfo('HTTP/2', 'Transport', 'TCP/TLS', 'HTTP/2 endpoint; not a tunnel by itself'),
