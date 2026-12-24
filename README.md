@@ -6,11 +6,13 @@ Standalone Flutter Android app for authorized network diagnostics.
 - TCP port diagnostics with OPEN, CLOSED, FILTERED and UNKNOWN results.
 - UDP probes report RESPONDED or UNKNOWN. No UDP response does not prove a port is closed.
 - User-controlled host and port range (1–65535), small concurrent batches, progress and cancel.
-- Generated, paginated catalogue of up to 1,000,000 profile variants. These are combinations/templates, not one million distinct protocol standards.
-- Families include DNSTT + SSH, Slipstream + SSH, DNS tunnel, SSH, HTTP(S) CONNECT, SOCKS5, TLS, WebSocket, QUIC, V2Ray/Xray, WireGuard and OpenVPN.
+- Curated, searchable protocol/tunnel registry with 60+ named standards and implementations across DNS, SSH, proxies, VPNs, QUIC, WebSocket, overlay and reverse tunnels.
+- Registry entries state their required server/configuration. They are not falsely marked as working merely because a port is open.
 
 ## Limitations
-- This MVP scans only the host explicitly entered by the user; it does not silently discover or scan networks.
+- This build still scans only the host explicitly entered by the user; automatic mobile-network discovery is not implemented yet.
+- The protocol registry is a catalogue, not 60+ bundled tunnel engines. Actual tunnel use requires compatible Android engines, server endpoints, keys/configuration and protocol-specific end-to-end tests.
+- There is no single API containing every protocol. The registry is extensible; obscure, proprietary and future protocols cannot be guaranteed.
 - Use only on systems you own or have explicit permission to test.
 - Port status alone cannot prove a tunnel works. Real recommendations need endpoint-specific adapters, valid user-supplied configuration/credentials, protocol handshakes and end-to-end data tests.
 - Catalogue entries are templates; unsupported entries are not claimed to be tested or working.
