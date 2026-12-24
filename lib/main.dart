@@ -91,11 +91,23 @@ class _ScannerHomeState extends State<ScannerHome> {
     return bytes;
   }
 
+
+  Future<String> readSocksLine(StreamIterator<List<int>> iterator, List<int> buffer) async {
+    final line = <int>[];
+    while (true) {
+      final next = await readSocksBytes(iterator, buffer, 1);
+      line.add(next[0]);
+      if (line.length >= 2 && line[line.length - 2] == 13 && line.last == 10) {
+        return utf8.decode(line).trim();
+      }
+      if (line.length > 512) throw const SocketException('HTTP status line too long');
+    }
+  }
+
   Future<String> testSocks5Internet(String proxyHost, int proxyPort) async {
     Socket? socket;
-    SecureSocket? tls;
-    final buffer = <int>[];
     StreamIterator<List<int>>? iterator;
+    final buffer = <int>[];
     try {
       socket = await Socket.connect(proxyHost, proxyPort, timeout: const Duration(seconds: 8));
       iterator = StreamIterator<List<int>>(socket.cast<List<int>>());
@@ -105,7 +117,7 @@ class _ScannerHomeState extends State<ScannerHome> {
       if (greeting[0] != 5 || greeting[1] != 0) throw const SocketException('SOCKS5 no-auth handshake rejected');
 
       final domain = utf8.encode('example.com');
-      socket.add([5, 1, 0, 3, domain.length, ...domain, 0x01, 0xbb]);
+      socket.add([5, 1, 0, 3, domain.length, ...domain, 0, 80]);
       await socket.flush();
       final reply = await readSocksBytes(iterator, buffer, 4).timeout(const Duration(seconds: 10));
       if (reply[0] != 5 || reply[1] != 0) throw SocketException('SOCKS5 CONNECT failed: code ${reply[1]}');
@@ -120,19 +132,13 @@ class _ScannerHomeState extends State<ScannerHome> {
         throw const SocketException('SOCKS5 returned unknown address type');
       }
       await readSocksBytes(iterator, buffer, addressLength + 2);
-      await iterator.cancel();
-      iterator = null;
-
-      tls = await SecureSocket.secure(socket, host: 'example.com').timeout(const Duration(seconds: 12));
-      socket = null;
-      tls.write('GET / HTTP/1.1\\r\\nHost: example.com\\r\\nConnection: close\\r\\n\\r\\n');
-      await tls.flush();
-      final firstLine = await utf8.decoder.bind(tls).transform(const LineSplitter()).first.timeout(const Duration(seconds: 12));
-      if (!firstLine.startsWith('HTTP/')) throw SocketException('Unexpected HTTPS response: $firstLine');
+      socket.write('GET / HTTP/1.1\\r\\nHost: example.com\\r\\nConnection: close\\r\\n\\r\\n');
+      await socket.flush();
+      final firstLine = await readSocksLine(iterator, buffer).timeout(const Duration(seconds: 12));
+      if (!firstLine.startsWith('HTTP/')) throw SocketException('Unexpected HTTP response: $firstLine');
       return firstLine;
     } finally {
       await iterator?.cancel();
-      tls?.destroy();
       socket?.destroy();
     }
   }
