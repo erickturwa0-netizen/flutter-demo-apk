@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/material.dart';
 import 'protocol_registry.dart';
 
@@ -24,6 +26,13 @@ class PortResult {
   const PortResult(this.port, this.status, this.latency);
 }
 
+class SshTestResult {
+  final String name;
+  final String status;
+  final String detail;
+  const SshTestResult(this.name, this.status, this.detail);
+}
+
 class ScannerHome extends StatefulWidget {
   const ScannerHome({super.key});
   @override
@@ -35,6 +44,13 @@ class _ScannerHomeState extends State<ScannerHome> {
   final firstPort = TextEditingController(text: '1');
   final lastPort = TextEditingController(text: '100');
   final search = TextEditingController();
+  final sshHost = TextEditingController();
+  final sshUsername = TextEditingController();
+  final sshPassword = TextEditingController();
+  final sshPort = TextEditingController(text: '22');
+  bool sshScanning = false;
+  String sshStatus = 'Weka SSH server na credentials zako';
+  final List<SshTestResult> sshResults = [];
   ScanTransport transport = ScanTransport.tcp;
   bool authorized = false, scanning = false, cancelled = false;
   double progress = 0;
@@ -45,7 +61,186 @@ class _ScannerHomeState extends State<ScannerHome> {
   int get catalogCount => protocolRegistry.length;
 
   @override
-  void dispose() { host.dispose(); firstPort.dispose(); lastPort.dispose(); search.dispose(); super.dispose(); }
+  void dispose() { host.dispose(); firstPort.dispose(); lastPort.dispose(); search.dispose(); sshHost.dispose(); sshUsername.dispose(); sshPassword.dispose(); sshPort.dispose(); super.dispose(); }
+
+
+  Future<bool> verifySshHostKey(String type, List<int> fingerprint) async {
+    if (!mounted) return false;
+    final accepted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Thibitisha SSH server'),
+        content: SelectableText('Aina ya key: $type\\nFingerprint: ${utf8.decode(fingerprint)}\\n\\nKubali tu ikiwa una uhakika huu ni server yako.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('KATAA')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('AMINI SERVER HII')),
+        ],
+      ),
+    );
+    return accepted == true;
+  }
+
+  Future<List<int>> readSocksBytes(StreamIterator<List<int>> iterator, List<int> buffer, int count) async {
+    while (buffer.length < count) {
+      if (!await iterator.moveNext()) throw const SocketException('SOCKS5 connection closed');
+      buffer.addAll(iterator.current);
+    }
+    final bytes = buffer.sublist(0, count);
+    buffer.removeRange(0, count);
+    return bytes;
+  }
+
+  Future<String> testSocks5Internet(String proxyHost, int proxyPort) async {
+    Socket? socket;
+    SecureSocket? tls;
+    final buffer = <int>[];
+    StreamIterator<List<int>>? iterator;
+    try {
+      socket = await Socket.connect(proxyHost, proxyPort, timeout: const Duration(seconds: 8));
+      iterator = StreamIterator<List<int>>(socket.cast<List<int>>());
+      socket.add([5, 1, 0]);
+      await socket.flush();
+      final greeting = await readSocksBytes(iterator, buffer, 2).timeout(const Duration(seconds: 8));
+      if (greeting[0] != 5 || greeting[1] != 0) throw const SocketException('SOCKS5 no-auth handshake rejected');
+
+      final domain = utf8.encode('example.com');
+      socket.add([5, 1, 0, 3, domain.length, ...domain, 0x01, 0xbb]);
+      await socket.flush();
+      final reply = await readSocksBytes(iterator, buffer, 4).timeout(const Duration(seconds: 10));
+      if (reply[0] != 5 || reply[1] != 0) throw SocketException('SOCKS5 CONNECT failed: code ${reply[1]}');
+      var addressLength = 0;
+      if (reply[3] == 1) {
+        addressLength = 4;
+      } else if (reply[3] == 4) {
+        addressLength = 16;
+      } else if (reply[3] == 3) {
+        addressLength = (await readSocksBytes(iterator, buffer, 1))[0];
+      } else {
+        throw const SocketException('SOCKS5 returned unknown address type');
+      }
+      await readSocksBytes(iterator, buffer, addressLength + 2);
+      await iterator.cancel();
+      iterator = null;
+
+      tls = await SecureSocket.secure(socket, host: 'example.com').timeout(const Duration(seconds: 12));
+      socket = null;
+      tls.write('GET / HTTP/1.1\\r\\nHost: example.com\\r\\nConnection: close\\r\\n\\r\\n');
+      await tls.flush();
+      final firstLine = await utf8.decoder.bind(tls).transform(const LineSplitter()).first.timeout(const Duration(seconds: 12));
+      if (!firstLine.startsWith('HTTP/')) throw SocketException('Unexpected HTTPS response: $firstLine');
+      return firstLine;
+    } finally {
+      await iterator?.cancel();
+      tls?.destroy();
+      socket?.destroy();
+    }
+  }
+
+  Future<void> runSshScan() async {
+    final target = sshHost.text.trim();
+    final user = sshUsername.text.trim();
+    final password = sshPassword.text;
+    final port = int.tryParse(sshPort.text.trim());
+    if (target.isEmpty || user.isEmpty || password.isEmpty || port == null || port < 1 || port > 65535) {
+      notify('Jaza SSH server, username, password na port sahihi.');
+      return;
+    }
+    setState(() {
+      sshScanning = true;
+      sshResults.clear();
+      sshStatus = 'Inaunganisha SSH...';
+    });
+    SSHClient? client;
+    try {
+      final socket = await SSHSocket.connect(target, port).timeout(const Duration(seconds: 10));
+      client = SSHClient(
+        socket,
+        username: user,
+        onPasswordRequest: () => password,
+        preferredAuthMethods: const [SSHAuthMethod.password],
+        handshakeTimeout: const Duration(seconds: 15),
+        authTimeout: const Duration(seconds: 20),
+        onVerifyHostKey: verifySshHostKey,
+      );
+      await client.authenticated.timeout(const Duration(seconds: 25));
+      if (!mounted) return;
+      setState(() {
+        sshResults.add(SshTestResult('SSH login + authentication', 'WORKING', 'SSH server imethibitishwa na credentials zimekubaliwa. ${client!.remoteVersion}'));
+        sshStatus = 'SSH imeingia. Inapima SSH + SOCKS5 internet...';
+      });
+
+      final proxy = await client.forwardDynamic(
+        bindHost: '127.0.0.1',
+        bindPort: 0,
+        options: const SSHDynamicForwardOptions(
+          handshakeTimeout: Duration(seconds: 8),
+          connectTimeout: Duration(seconds: 12),
+          maxConnections: 8,
+        ),
+      );
+      final response = await testSocks5Internet(proxy.host, proxy.port);
+      if (!mounted) return;
+      setState(() {
+        sshResults.add(SshTestResult('SSH + SOCKS5 (dynamic forwarding)', 'WORKING', 'SOCKS5 imepitisha HTTPS hadi example.com. Jibu: $response'));
+        sshStatus = 'Majaribio ya SSH na SOCKS5 yamekamilika.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        sshResults.add(SshTestResult('SSH / forwarding test', 'FAILED', e.toString()));
+        sshStatus = 'Jaribio halijakamilika: ${e.toString()}';
+      });
+    } finally {
+      client?.close();
+      if (mounted) setState(() => sshScanning = false);
+      sshPassword.clear();
+    }
+  }
+
+  Widget sshScannerTab() => ListView(padding: const EdgeInsets.all(16), children: [
+    section('SSH SERVER DETAILS', Icons.security, [
+      TextField(controller: sshHost, enabled: !sshScanning, decoration: const InputDecoration(labelText: 'SSH Server (IP / Domain)', hintText: 'Mfano: ssh.example.com', prefixIcon: Icon(Icons.dns))),
+      const SizedBox(height: 10),
+      Row(children: [
+        Expanded(child: TextField(controller: sshUsername, enabled: !sshScanning, decoration: const InputDecoration(labelText: 'SSH Username', prefixIcon: Icon(Icons.person)))),
+        const SizedBox(width: 10),
+        SizedBox(width: 104, child: TextField(controller: sshPort, enabled: !sshScanning, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Port'))),
+      ]),
+      const SizedBox(height: 10),
+      TextField(controller: sshPassword, enabled: !sshScanning, obscureText: true, decoration: const InputDecoration(labelText: 'SSH Password', prefixIcon: Icon(Icons.password))),
+      const SizedBox(height: 12),
+      SizedBox(width: double.infinity, child: FilledButton.icon(
+        onPressed: sshScanning ? null : runSshScan,
+        icon: sshScanning ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.radar),
+        label: Text(sshScanning ? 'INASCAN...' : 'SCAN SSH TUNNELS'),
+      )),
+      const SizedBox(height: 8),
+      const Text('Credentials zinatumika kwenye simu kwa jaribio hili tu; hazihifadhiwi kwenye app. Utaombwa kuthibitisha fingerprint ya SSH server kabla ya kuingia.', style: TextStyle(color: Colors.white60, fontSize: 12)),
+    ]),
+    const SizedBox(height: 14),
+    section('SCAN STATUS', Icons.monitor_heart, [
+      Text(sshStatus),
+      const SizedBox(height: 10),
+      if (sshScanning) const LinearProgressIndicator(),
+      if (sshResults.isEmpty) const Text('Matokeo ya SSH yataonekana hapa.'),
+      ...sshResults.map((r) => ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(r.status == 'WORKING' ? Icons.check_circle : Icons.error, color: r.status == 'WORKING' ? Colors.greenAccent : Colors.redAccent),
+        title: Text(r.name),
+        subtitle: Text(r.detail),
+        trailing: Chip(label: Text(r.status)),
+      )),
+    ]),
+    const SizedBox(height: 14),
+    section('TUNNELS ZINAZOHITAJI CONFIG YAKE', Icons.hub_outlined, [
+      const ListTile(dense: true, title: Text('DNSTT + SSH'), subtitle: Text('Inahitaji DNSTT server, public key na DNS resolver.'), trailing: Chip(label: Text('NEEDS CONFIG'))),
+      const ListTile(dense: true, title: Text('Slipstream + SSH'), subtitle: Text('Inahitaji Slipstream server na DNS/QUIC settings.'), trailing: Chip(label: Text('NEEDS CONFIG'))),
+      const ListTile(dense: true, title: Text('VLESS / VMess / Trojan'), subtitle: Text('Kila moja inahitaji endpoint na credentials zake.'), trailing: Chip(label: Text('NEEDS CONFIG'))),
+      const ListTile(dense: true, title: Text('WireGuard / OpenVPN'), subtitle: Text('Zinahitaji VPN peer keys au profile ya server husika.'), trailing: Chip(label: Text('NEEDS CONFIG'))),
+    ]),
+    const Text('WORKING ina maana SSH authentication na/au forwarding pamoja na jaribio la HTTPS vimefanikiwa. Port kuwa OPEN pekee si uthibitisho wa tunnel.', style: TextStyle(color: Colors.white60, fontSize: 12)),
+  ]);
 
   Future<PortResult> tcpProbe(String target, int port) async {
     final watch = Stopwatch()..start();
@@ -141,10 +336,10 @@ class _ScannerHomeState extends State<ScannerHome> {
 
   @override
   Widget build(BuildContext context) => DefaultTabController(
-    length: 2,
+    length: 3,
     child: Scaffold(
-      appBar: AppBar(title: const Text('ETUZA NETWORK SCANNER', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)), bottom: const TabBar(tabs: [Tab(icon: Icon(Icons.radar), text: 'Scanner'), Tab(icon: Icon(Icons.hub_outlined), text: 'Profiles')])),
-      body: TabBarView(children: [scannerTab(), profilesTab()]),
+      appBar: AppBar(title: const Text('ETUZA NETWORK SCANNER', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)), bottom: const TabBar(isScrollable: true, tabs: [Tab(icon: Icon(Icons.security), text: 'SSH Scan'), Tab(icon: Icon(Icons.radar), text: 'Port Scan'), Tab(icon: Icon(Icons.hub_outlined), text: 'Profiles')])),
+      body: TabBarView(children: [sshScannerTab(), scannerTab(), profilesTab()]),
     ),
   );
 
