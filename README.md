@@ -1,32 +1,20 @@
-# Flutter Demo APK
+# ETUZA NETWORK SCANNER
 
-Simple Flutter Counter app ready to build APK online.
+Standalone Flutter Android app for authorized network diagnostics.
 
-## Build APK Options
+## MVP features
+- TCP port diagnostics with OPEN, CLOSED, FILTERED and UNKNOWN results.
+- UDP probes report RESPONDED or UNKNOWN. No UDP response does not prove a port is closed.
+- User-controlled host and port range (1–65535), small concurrent batches, progress and cancel.
+- Generated, paginated catalogue of up to 1,000,000 profile variants. These are combinations/templates, not one million distinct protocol standards.
+- Families include DNSTT + SSH, Slipstream + SSH, DNS tunnel, SSH, HTTP(S) CONNECT, SOCKS5, TLS, WebSocket, QUIC, V2Ray/Xray, WireGuard and OpenVPN.
 
-### 1. GitHub Actions (Recommended - Free)
-1. Go to the **Actions** tab of this repository
-2. Select **Build Android APK** workflow
-3. Click **Run workflow** → **Run workflow**
-4. Wait for the build to finish (usually 4-8 minutes)
-5. Download the APK from the **Artifacts** section at the bottom of the workflow run
+## Limitations
+- This MVP scans only the host explicitly entered by the user; it does not silently discover or scan networks.
+- Use only on systems you own or have explicit permission to test.
+- Port status alone cannot prove a tunnel works. Real recommendations need endpoint-specific adapters, valid user-supplied configuration/credentials, protocol handshakes and end-to-end data tests.
+- Catalogue entries are templates; unsupported entries are not claimed to be tested or working.
+- Full port scans can take time and consume data. Start with a narrow range.
 
-### 2. Codemagic
-1. Go to [codemagic.io](https://codemagic.io)
-2. Connect this GitHub repository
-3. Select Flutter project
-4. Start the Android workflow → Download APK
-
-### 3. GitHub Codespaces
-1. Click **Code** → **Codespaces** → **Create codespace on main**
-2. In the terminal run:
-   ```bash
-   flutter pub get
-   flutter build apk --release
-   ```
-3. Download the APK from `build/app/outputs/flutter-apk/app-release.apk`
-
-## Notes
-- Project uses Gradle 8.14 + AGP 8.11.1 (compatible with current Flutter stable)
-- Java 17 is required
-- Release APK is signed with debug keys (for testing only)
+## Build APK
+Open the Actions tab, select Build ETUZA Network Scanner APK, and run the workflow. Download the APK artifact from the completed run. This is a test build; production distribution requires a protected release signing key stored as GitHub Actions secrets.
